@@ -1,5 +1,6 @@
 import { useThemeStore } from "../src/stores/use-theme-store";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, test, type TestContext } from "node:test";
 import localforage from "localforage";
 import { gzipSync } from "node:zlib";
@@ -39,7 +40,26 @@ const { resolvePluginMenu } = await import("../src/lib/plugins/menus");
 const adapter = createBrowserPlugins();
 initializePlugins(adapter);
 const pkg: PluginPackage = { name: "canvas-plugin-test", version: "1.0.0", infiniteCanvas: { id: "test", name: "测试", client: "dist/client.js" } };
-Object.assign(globalThis, { pluginTestPoints: points });
+const hostVersion = readFileSync(new URL("../../../VERSION", import.meta.url), "utf8").trim();
+const hadAppVersion = "__APP_VERSION__" in globalThis;
+const previousAppVersion = (globalThis as Record<string, unknown>).__APP_VERSION__;
+Object.assign(globalThis, { pluginTestPoints: points, __APP_VERSION__: hostVersion });
+after(() => {
+    if (hadAppVersion) (globalThis as Record<string, unknown>).__APP_VERSION__ = previousAppVersion;
+    else delete (globalThis as Record<string, unknown>).__APP_VERSION__;
+});
+
+test("未注入 Vite 编译宏时 constant/env 安全回落默认版本与文档地址", async () => {
+    const saved = (globalThis as Record<string, unknown>).__APP_VERSION__;
+    delete (globalThis as Record<string, unknown>).__APP_VERSION__;
+    try {
+        const envModule = await import(`../src/constant/env.ts?no-vite-define=${Date.now()}`);
+        assert.equal(envModule.APP_VERSION, "dev");
+        assert.equal(envModule.DOCS_URL, "https://docs.canvas.best");
+    } finally {
+        (globalThis as Record<string, unknown>).__APP_VERSION__ = saved;
+    }
+});
 
 function canvasFixture(id: string, nodes: CanvasNodeData[] = [], selected: string[] = []) {
     const project = { schemaVersion: 1 as const, id, title: "测试画布", nodes, connections: [], viewport: { x: 0, y: 0, k: 1 }, backgroundMode: "lines" as const, showImageInfo: false, chatSessions: [], activeChatId: null, createdAt: "2026-01-01", updatedAt: "2026-01-01" };
