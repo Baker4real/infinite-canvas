@@ -212,7 +212,7 @@ ${modelCapabilities.map((capability) => `【${capability}】\n${createCallScript
 - audio：返回 Blob、URL、data URL、Base64，或 { url } / { b64_json }。
 - video：这是异步任务，应用会先创建再反复查询。
   - params.taskId 为空：创建任务并返回 { id: "任务 id" }（id 必须是非空字符串）；如果服务同步完成，也可直接返回视频 URL、Blob 或 { url }。
-  - params.taskId 有值：只查询一次并返回 { status: "pending" }、{ status: "failed", message: "原因" } 或 { status: "completed", result: { url } }，不要在脚本里循环等待。
+  - params.taskId 有值：只查询一次并返回 { status: "pending", pollIntervalMs?: 毫秒 }、{ status: "failed", message: "原因" } 或 { status: "completed", result: { url } }，不要在脚本里循环等待。
 
 写完后请自查：
 1. 默认导出只有 contributions、setup、css；已写 plugin.json（name、description、version、author）和 GUIDE.md；没有 import、JSX 和 SDK 依赖。

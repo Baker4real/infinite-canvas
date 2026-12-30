@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { lexer, walkTokens } from "marked";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
+import * as modelExecute from "@infinite-canvas/model-runtime/execute";
 import { buildModelApiUrl } from "@infinite-canvas/model-runtime/script";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
@@ -1261,3 +1263,116 @@ for (const fixture of fixtures) {
         }
     });
 }
+
+test("video-query 透传并规范化上游建议轮询间隔 pollIntervalMs", async () => {
+    const dummyHost = {
+        mapUrl: (url: string) => url,
+        toBlob: async () => videoBlob,
+        toDataUrl: async () => videoData,
+        toPublicUrl: async (source: string | Blob) => typeof source === "string" ? source : videoUrl,
+    };
+    const runQuery = (returnExpr: string) => modelExecute.executeModel({
+        action: "video-query",
+        taskId: "task-1",
+        call: { scriptId: "custom-video", script: `async function main() { return ${returnExpr}; }` },
+        config: { model: "test-model", baseUrl: root, apiKey: "test-key", systemPrompt: "", reasoningEffort: "auto" },
+        scripts: { scripts: [], removedBuiltinIds: [], pluginScripts: [] },
+    }, dummyHost);
+
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: 10000 }`), { status: "pending", pollIntervalMs: 10000 });
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: 20000 }`), { status: "pending", pollIntervalMs: 20000 });
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: 200 }`), { status: "pending", pollIntervalMs: 1000 });
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: 600000 }`), { status: "pending", pollIntervalMs: 60000 });
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: 0 }`), { status: "pending" });
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: -500 }`), { status: "pending" });
+    assert.deepEqual(await runQuery(`{ status: "pending", pollIntervalMs: Number.NaN }`), { status: "pending" });
+    assert.deepEqual(await runQuery(`{ status: "pending" }`), { status: "pending" });
+});
+
+test("pollVideoTask 按 20 分钟总时长与上游 pollIntervalMs 轮询，不受 120 次上限截断", async () => {
+    const runtime = modelExecute as Record<string, unknown>;
+    assert.equal(runtime.DEFAULT_VIDEO_POLL_INTERVAL_MS, 2500);
+    assert.equal(runtime.DEFAULT_VIDEO_POLL_TIMEOUT_MS, 20 * 60 * 1000);
+    assert.equal(typeof runtime.pollVideoTask, "function", "应导出公共视频轮询原语 pollVideoTask");
+    const pollVideoTask = runtime.pollVideoTask as <T>(
+        step: () => Promise<{ status: "pending"; pollIntervalMs?: number } | { status: "done"; value: T }>,
+        options?: { signal?: AbortSignal; timeoutMs?: number; defaultIntervalMs?: number; now?: () => number; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> },
+    ) => Promise<T | undefined>;
+
+    // 1. 超过 120 次（约 8.3 分钟）仍在 20 分钟总预算内，不应提前暂停
+    let clock = 0;
+    let attempts = 0;
+    const sleeps: number[] = [];
+    const longDone = await pollVideoTask(async () => {
+        attempts += 1;
+        if (attempts > 200) return { status: "done", value: "ok-after-200" };
+        return { status: "pending" };
+    }, {
+        now: () => clock,
+        sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    });
+    assert.equal(longDone, "ok-after-200");
+    assert.equal(attempts, 201);
+    assert.equal(sleeps.length, 200);
+    assert.ok(sleeps.every((ms) => ms === 2500));
+
+    // 2. 遵循上游建议 pollIntervalMs（10s / 20s / 缺省回落 2.5s / 过小夹紧 1s / 过大夹紧 60s）
+    clock = 0;
+    const hints = [10000, 20000, undefined, 200, 300000];
+    let hintIndex = 0;
+    const hintSleeps: number[] = [];
+    const hintedDone = await pollVideoTask(async () => {
+        if (hintIndex >= hints.length) return { status: "done", value: "ok-hinted" };
+        return { status: "pending", pollIntervalMs: hints[hintIndex++] };
+    }, {
+        now: () => clock,
+        sleep: async (ms) => { hintSleeps.push(ms); clock += ms; },
+    });
+    assert.equal(hintedDone, "ok-hinted");
+    assert.deepEqual(hintSleeps, [10000, 20000, 2500, 1000, 60000]);
+
+    // 3. 超过默认 20 分钟总预算后优雅超时返回 undefined，且末段不超过剩余预算
+    clock = 0;
+    let timeoutAttempts = 0;
+    const timeoutSleeps: number[] = [];
+    const timedOut = await pollVideoTask(async () => {
+        timeoutAttempts += 1;
+        return { status: "pending", pollIntervalMs: 17000 };
+    }, {
+        now: () => clock,
+        sleep: async (ms) => { timeoutSleeps.push(ms); clock += ms; },
+    });
+    assert.equal(timedOut, undefined);
+    assert.equal(clock, 20 * 60 * 1000);
+    assert.ok(timeoutAttempts > 70);
+    assert.equal(timeoutSleeps.at(-1), (20 * 60 * 1000) % 17000);
+
+    // 4. AbortSignal 立即中断轮询
+    const controller = new AbortController();
+    let abortedAttempts = 0;
+    await assert.rejects(
+        () => pollVideoTask(async () => {
+            abortedAttempts += 1;
+            return { status: "pending", pollIntervalMs: 10000 };
+        }, {
+            signal: controller.signal,
+            sleep: async (_ms, signal) => {
+                controller.abort();
+                signal?.throwIfAborted();
+            },
+        }),
+        { name: "AbortError" },
+    );
+    assert.equal(abortedAttempts, 1);
+});
+
+test("服务端与纯 Web 视频轮询统一复用 pollVideoTask 且不再硬编码 120 次循环", async () => {
+    const serverTasks = await readFile(new URL("../../server/src/models/tasks.ts", import.meta.url), "utf8");
+    const serverExecute = await readFile(new URL("../../server/src/models/execute.ts", import.meta.url), "utf8");
+    const webVideo = await readFile(new URL("../src/services/api/video.ts", import.meta.url), "utf8");
+    for (const [label, source] of [["server/models/tasks.ts", serverTasks], ["workbench/services/api/video.ts", webVideo]]) {
+        assert.match(source, /\bpollVideoTask\s*\(/, `${label} 必须复用公共轮询原语 pollVideoTask`);
+        assert.doesNotMatch(source, /attempt\s*<\s*120/, `${label} 不得硬编码 120 次固定轮询上限`);
+    }
+    assert.match(serverExecute, /pollIntervalMs/, "server/models/execute.ts 必须透传 video-query 的 pollIntervalMs");
+});

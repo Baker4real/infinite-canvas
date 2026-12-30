@@ -32,7 +32,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
 
 const results: Record<ModelCapability, string> = {
     image: "@returns {Promise<Array<string|{url:string}|{b64_json:string}>>} 图片 URL / data URL 数组，或包含 url / b64_json 的对象数组",
-    video: "@returns {Promise<object|string|Blob>} 创建返回 {id}；查询返回 {status:'pending'|'failed'} 或 {status:'completed',result:{url}}；同步完成也可返回 URL / Blob",
+    video: "@returns {Promise<object|string|Blob>} 创建返回 {id}；查询返回 {status:'pending',pollIntervalMs?}、{status:'failed',message?} 或 {status:'completed',result:{url}}；同步完成也可返回 URL / Blob",
     text: "@returns {Promise<string|{text:string,messages:Array<object>}>} 普通文本返回字符串；工具模式返回 runTextAgent 结果",
     audio: "@returns {Promise<Blob|string|object>} 音频 Blob、URL、data URL、Base64 或 {url} / {b64_json}",
 };

@@ -145,7 +145,7 @@ async function main(params) {
 | image | 数组，元素是 URL、data URL，或 `{ url }` / `{ b64_json }`；至少一张 |
 | text | 完整文本字符串；画布聊天时返回 `utils.runTextAgent` 的结果 |
 | audio | Blob、URL、data URL、Base64，或 `{ url }` / `{ b64_json }` |
-| video | 创建：`{ id }`；查询：`{ status: "pending" }`、`{ status: "failed", message }` 或 `{ status: "completed", result: { url } }`；服务同步完成时也可直接返回 URL、Blob 或 `{ url }` |
+| video | 创建：`{ id }`；查询：`{ status: "pending", pollIntervalMs?: number }`、`{ status: "failed", message }` 或 `{ status: "completed", result: { url } }`；服务同步完成时也可直接返回 URL、Blob 或 `{ url }` |
 
 返回空值或类型不对时，界面会提示未能读取生成结果。
 

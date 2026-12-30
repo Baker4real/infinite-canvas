@@ -14,6 +14,7 @@ import { ModelTasks, modelErrorInfo } from "../models/tasks.js";
 
 import { appendFile } from "node:fs/promises";
 import path from "node:path";
+import type { IdleExitActivity } from "./idle-exit.js";
 import { requestSignal } from "./request-signal.js";
 
 /** 模型失败的完整诊断只写私有日志；页面只收到错误码与模型服务返回的错误说明。 */
@@ -22,7 +23,7 @@ async function logModelFailure(storage: FsStorage, line: string) {
     catch { /* 诊断日志失败不影响请求 */ }
 }
 
-export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks) {
+export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks, taskActivity?: IdleExitActivity) {
     app.post("/api/models/task", async (req, res) => {
         const input = taskSubmissionSchema.safeParse(req.body);
         if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
@@ -94,6 +95,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         const send = (event: unknown) => { if (!signal.aborted) res.write(`data: ${JSON.stringify(event)}\n\n`); };
         const upstream: ModelCallUpstream[] = [];
         const sendUpstream = () => { if (upstream.length) send({ type: "upstream", upstream }); };
+        taskActivity?.enter();
         try {
             const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { onUpstream: (entry) => upstream.push(entry) });
             sendUpstream();
@@ -107,6 +109,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
                 send({ type: "error", ...modelErrorInfo(error) });
             }
         } finally {
+            taskActivity?.leave();
             res.end();
         }
     });
@@ -116,6 +119,7 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         const signal = requestSignal(res);
         const { groupId, model, protocol, stream, body } = input.data;
         const failure = { error: { type: "api_error", code: "MODEL_FAILED", message: modelErrorMessages.MODEL_FAILED } };
+        taskActivity?.enter();
         try {
             const { channel, group } = await findChannelGroup(storage, groupId);
             if (!group.apiKey || !group.models.some((item) => item.name === model && item.capability === "text")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
@@ -158,6 +162,8 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
                 const event = protocol === "anthropic" ? { type: "error", ...failure } : protocol === "gemini" ? { error: { code: 500, status: "INTERNAL", message: modelErrorMessages.MODEL_FAILED } } : { type: "error", ...failure };
                 res.end(`event: error\ndata: ${JSON.stringify(event)}\n\n`);
             } else res.status(502).json(failure);
+        } finally {
+            taskActivity?.leave();
         }
     });
 }

@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { ModelExecutionError, type LocalModelRequest, type ModelTaskTarget, type ModelTask, type ModelErrorCode } from "@infinite-canvas/shared/model-http";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import type { FsStorage } from "../storage/fs-storage.js";
+import type { IdleExitActivity } from "../server/idle-exit.js";
 import { logger } from "../utils/logger.js";
-import { toModelError } from "@infinite-canvas/model-runtime/execute";
+import { pollVideoTask, toModelError } from "@infinite-canvas/model-runtime/execute";
 import { executeModel, type RemoteVideo } from "./execute.js";
 
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
@@ -26,7 +26,7 @@ export class ModelTasks {
     private observers = new Map<string, Set<() => void>>();
     readonly ready: Promise<void>;
 
-    constructor(private storage: FsStorage) {
+    constructor(private storage: FsStorage, private taskActivity?: IdleExitActivity) {
         this.ready = this.restore();
     }
 
@@ -71,7 +71,8 @@ export class ModelTasks {
         };
         const pending = create();
         this.opening.set(taskId, pending);
-        try { return await pending; } finally { if (this.opening.get(taskId) === pending) this.opening.delete(taskId); }
+        this.taskActivity?.enter();
+        try { return await pending; } finally { this.taskActivity?.leave(); if (this.opening.get(taskId) === pending) this.opening.delete(taskId); }
     }
 
     private launch(record: TaskRecord, request?: LocalModelRequest) {
@@ -90,7 +91,7 @@ export class ModelTasks {
         const run = async () => {
             let pendingWrite = Promise.resolve();
             let latestText = record.snapshot.text;
-            // 只保存提交阶段的请求；后续查询按固定间隔重复，不写入任务记录。
+            // 只保存提交阶段的请求；后续查询按上游建议间隔或默认间隔重复，不写入任务记录。
             const upstream: ModelCallUpstream[] = [];
             const onText = (text: string) => {
                 latestText = text;
@@ -114,14 +115,15 @@ export class ModelTasks {
                     }
                 }
                 const remote = record.remote!;
-                for (let attempt = 0; attempt < 120; attempt++) {
-                    signal.throwIfAborted();
+                const completed = await pollVideoTask(async () => {
                     const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote });
-                    if (typeof result === "object" && "collection" in result) {
-                        await save({ status: "completed", result });
-                        return;
-                    }
-                    if (attempt < 119) await delay(2500, undefined, { signal });
+                    if (typeof result === "object" && "collection" in result) return { status: "done", value: result };
+                    if (typeof result === "object" && "pending" in result) return { status: "pending", pollIntervalMs: result.pollIntervalMs };
+                    throw new ModelExecutionError("MODEL_RESULT_MISSING");
+                }, { signal });
+                if (completed) {
+                    await save({ status: "completed", result: completed });
+                    return;
                 }
                 await save({ status: "paused", code: "MODEL_TASK_PAUSED" });
             } catch (error) {
@@ -136,12 +138,16 @@ export class ModelTasks {
                 }
             }
         };
+        this.taskActivity?.enter();
         const done = run().catch((error) => {
             this.writeFailures.add(taskId);
             this.wake(taskId);
             this.storage.notifyTask(taskId);
             logger.error("Task could not be saved", { taskId, error });
-        }).finally(() => this.workers.delete(taskId));
+        }).finally(() => {
+            this.workers.delete(taskId);
+            this.taskActivity?.leave();
+        });
         this.workers.set(taskId, { controller, started, done });
         return started;
     }

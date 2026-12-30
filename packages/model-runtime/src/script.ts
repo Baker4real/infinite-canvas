@@ -201,7 +201,7 @@ async function streamModelEvents(config: ModelExecutionConfig, host: ScriptHost,
     }
 }
 
-function sleep(ms: number, signal?: AbortSignal) {
+export function sleep(ms: number, signal?: AbortSignal) {
     return new Promise<void>((resolve, reject) => {
         if (signal?.aborted) {
             reject(new DOMException("Aborted", "AbortError"));

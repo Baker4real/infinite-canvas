@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { pollVideoTask } from "@infinite-canvas/model-runtime/execute";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 
@@ -25,20 +26,19 @@ export function videoChannelFingerprint(config: AiConfig, model: string, token: 
 }
 
 export async function waitForVideoGenerationTask(config: AiConfig | (() => Promise<AiConfig>), task: VideoGenerationTask, options?: ModelRequestOptions): Promise<VideoGenerationResult> {
-    for (let attempt = 0; attempt < 120; attempt += 1) {
-        if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const result = await pollVideoTask(async () => {
         const current = typeof config === "function" ? await config() : config;
         options?.signal?.throwIfAborted();
         const state = await pollVideoGenerationTask(current, task, options);
-        if (state.status === "completed") return state.result;
+        if (state.status === "completed") return { status: "done", value: state.result };
         if (state.status === "failed") {
             const error = new Error(state.error);
             error.name = "VideoTaskFailed";
             throw error;
         }
-        if (attempt === 119) break;
-        await delay(2500, options?.signal);
-    }
+        return { status: "pending", pollIntervalMs: state.pollIntervalMs };
+    }, { signal: options?.signal });
+    if (result) return result;
     throw new Error("视频生成超时，请稍后重试");
 }
 
@@ -120,22 +120,4 @@ function normalizeVideoResolution(value: string) {
     if (value === "auto" || value === "high" || value === "medium") return "720p";
     const resolution = value.replace(/p$/i, "") || "720";
     return `${resolution}p`;
-}
-
-function delay(ms: number, signal?: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
-        if (signal?.aborted) {
-            reject(new DOMException("Aborted", "AbortError"));
-            return;
-        }
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            "abort",
-            () => {
-                clearTimeout(timer);
-                reject(new DOMException("Aborted", "AbortError"));
-            },
-            { once: true },
-        );
-    });
 }

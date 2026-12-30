@@ -15,10 +15,10 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
     try {
         const { values, positionals } = parseArgs({
             allowPositionals: true,
-            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
+            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, "exit-when-idle": { type: "string" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
         });
         if (values.help) {
-            console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins]\n      infinite-canvas mcp\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
+            console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins] [--exit-when-idle <秒>]\n      infinite-canvas mcp\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\n--exit-when-idle <秒> 所有网页关闭且无进行中生成任务达到指定秒数后自动停止服务（默认关闭）。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
         } else if (positionals[0] === "plugin") {
             await runPluginCommand(positionals.slice(1), path.resolve(values["data-dir"]), values.registry);
         } else if (positionals.length === 1 && positionals[0] === "mcp") {
@@ -26,11 +26,24 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
         } else if (positionals.length === 0 || positionals.length === 1 && positionals[0] === "serve") {
             const port = Number(values.port);
             if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("INVALID_PORT");
+            let idleExitMs: number | undefined;
+            if (values["exit-when-idle"] !== undefined) {
+                const seconds = Number(values["exit-when-idle"]);
+                if (!Number.isFinite(seconds) || seconds < 0) throw new Error("INVALID_IDLE_EXIT");
+                if (seconds > 0) idleExitMs = Math.round(seconds * 1000);
+            }
             const development = entryUrl.endsWith(".ts");
             const dataDirectory = path.resolve(values["data-dir"]);
             const mcp = development ? { command: process.execPath, args: ["--import", import.meta.resolve("tsx"), fileURLToPath(entryUrl), "mcp"] } : { command: process.execPath, args: [fileURLToPath(entryUrl), "mcp"] };
             const urlFile = path.join(dataDirectory, ".canvas.url");
-            const service = await startLocalServer({ dataDirectory, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined }).catch(async (error) => {
+            let stop = () => {};
+            const service = await startLocalServer({
+                dataDirectory, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined, idleExitMs,
+                onIdleExit: () => {
+                    console.log("所有网页已关闭且无进行中任务，自动停止服务。");
+                    stop();
+                },
+            }).catch(async (error) => {
                 // 同一目录已有服务在运行时直接复用它，不再启动第二个进程。
                 if (desktop || !(error instanceof StorageError && error.code === "WORKSPACE_LOCKED")) throw error;
                 const url = await readFile(urlFile, "utf8").catch(() => "");
@@ -49,7 +62,11 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
                 await service.close();
                 throw error;
             }
-            const stop = () => { void service.close().catch(() => { console.error("停止保存时遇到问题，请保留数据目录后重试。"); process.exitCode = 1; }).finally(() => { if (desktop && process.connected) process.disconnect(); }); };
+            stop = () => {
+                process.off("SIGINT", stop);
+                process.off("SIGTERM", stop);
+                void service.close().catch(() => { console.error("停止保存时遇到问题，请保留数据目录后重试。"); process.exitCode = 1; }).finally(() => { if (desktop && process.connected) process.disconnect(); });
+            };
             process.once("SIGINT", stop);
             process.once("SIGTERM", stop);
             if (desktop) {
@@ -70,6 +87,7 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             EADDRINUSE: "端口已被占用，请停止已有程序，或使用 --port 选择其他端口。",
             ENOENT: "找不到启动所需文件，请检查安装是否完整。",
             INVALID_PORT: "端口必须是 1 到 65535 之间的整数。",
+            INVALID_IDLE_EXIT: "空闲自动退出时间必须是非负数字（秒）。",
             INVALID_COMMAND: "未知命令，请运行 infinite-canvas --help 查看用法。",
         };
         const message = error instanceof StorageError ? error.message : messages[String(code)] ?? "无法启动画布，请检查命令参数和数据目录权限。";

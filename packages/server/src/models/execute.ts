@@ -13,7 +13,7 @@ import { findChannelGroup } from "./channels.js";
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
 type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void };
 
-export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
+export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true; pollIntervalMs?: number }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
     const { channel, group } = await findChannelGroup(storage, request.call.groupId);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
@@ -82,7 +82,7 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
     if (request.action === "video-query") {
         if (!remote) throw new ModelExecutionError("MODEL_TASK_MISSING");
         const state = await runModel({ ...run, action: "video-query", call: remote.call, taskId: remote.upstreamId }, host);
-        if (state.status === "pending") return { pending: true } as const;
+        if (state.status === "pending") return state.pollIntervalMs !== undefined ? { pending: true, pollIntervalMs: state.pollIntervalMs } : { pending: true };
         if (state.status === "failed") throw new ModelExecutionError("MODEL_TASK_FAILED", state.message);
         const [file] = await saveMedia([state.result.blob || state.result.url!], "media", "video");
         return file;

@@ -3,8 +3,47 @@ import { ModelExecutionError, modelErrorMessages, type ModelErrorCode } from "@i
 import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
 import type { ModelExecutionConfig } from "@infinite-canvas/shared/model-execution";
 import { builtinCallScripts } from "./call-scripts/builtin.js";
-import { normalizePluginImages, runScript, type ScriptArgs, type ScriptHost } from "./script.js";
+import { normalizePluginImages, runScript, sleep, type ScriptArgs, type ScriptHost } from "./script.js";
 import { audioPluginBlob, videoPluginResult, type VideoScriptResult } from "./media.js";
+
+export const DEFAULT_VIDEO_POLL_INTERVAL_MS = 2500;
+export const DEFAULT_VIDEO_POLL_TIMEOUT_MS = 20 * 60 * 1000;
+const MIN_VIDEO_POLL_INTERVAL_MS = 1000;
+const MAX_VIDEO_POLL_INTERVAL_MS = 60 * 1000;
+
+export type VideoPollResult<T> = { status: "pending"; pollIntervalMs?: number } | { status: "done"; value: T };
+
+export function normalizeVideoPollIntervalMs(value: unknown): number | undefined {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+    return Math.min(MAX_VIDEO_POLL_INTERVAL_MS, Math.max(MIN_VIDEO_POLL_INTERVAL_MS, Math.round(value)));
+}
+
+/** 视频轮询公共原语：按最长自动等待时长（默认 20 分钟）与上游建议间隔轮询，超时返回 undefined。 */
+export async function pollVideoTask<T>(
+    step: () => Promise<VideoPollResult<T>>,
+    options: {
+        signal?: AbortSignal;
+        timeoutMs?: number;
+        defaultIntervalMs?: number;
+        now?: () => number;
+        sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+    } = {},
+): Promise<T | undefined> {
+    const now = options.now ?? (() => performance.now());
+    const wait = options.sleep ?? sleep;
+    const timeoutMs = options.timeoutMs ?? DEFAULT_VIDEO_POLL_TIMEOUT_MS;
+    const defaultIntervalMs = options.defaultIntervalMs ?? DEFAULT_VIDEO_POLL_INTERVAL_MS;
+    const deadline = now() + timeoutMs;
+    for (;;) {
+        options.signal?.throwIfAborted();
+        const state = await step();
+        if (state.status === "done") return state.value;
+        const remainingMs = deadline - now();
+        if (remainingMs <= 0) return undefined;
+        const intervalMs = normalizeVideoPollIntervalMs(state.pollIntervalMs) ?? defaultIntervalMs;
+        await wait(Math.min(intervalMs, remainingMs), options.signal);
+    }
+}
 
 export type ModelAction = "image" | "audio" | "text" | "video" | "video-query";
 export type SavedCallScripts = { scripts: CallScript[]; removedBuiltinIds: string[]; pluginScripts: CallScript[] };
@@ -25,7 +64,7 @@ export type ModelResults = {
     audio: Blob;
     text: string;
     video: { id: string } | { result: VideoScriptResult };
-    "video-query": { status: "pending" } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string };
+    "video-query": { status: "pending"; pollIntervalMs?: number } | { status: "completed"; result: VideoScriptResult } | { status: "failed"; message?: string };
 };
 
 /** 读取服务提供的错误说明；纯文本响应直接作为说明，HTML 错误页不展示。 */
@@ -124,8 +163,11 @@ async function normalizeResult(action: ModelAction, result: unknown, run: ModelR
         }
         return { result: videoPluginResult(result) };
     }
-    const state = result as { status?: string; result?: unknown };
-    if (state?.status === "pending") return { status: "pending" };
+    const state = result as { status?: string; result?: unknown; pollIntervalMs?: unknown };
+    if (state?.status === "pending") {
+        const pollIntervalMs = normalizeVideoPollIntervalMs(state.pollIntervalMs);
+        return pollIntervalMs !== undefined ? { status: "pending", pollIntervalMs } : { status: "pending" };
+    }
     if (state?.status === "failed") return { status: "failed", message: getModelErrorMessage(state) };
     if (state?.status === "completed") return { status: "completed", result: videoPluginResult(state.result) };
     throw new ModelExecutionError("MODEL_RESULT_MISSING");
