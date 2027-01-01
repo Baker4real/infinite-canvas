@@ -42,6 +42,14 @@
   </tr>
   <tr>
     <td width="190" align="center">
+      <a href="https://apihot.ai/r/qx1s3" target="_blank" rel="noopener noreferrer"><img src="assets/apihot.svg" width="163" alt="APIHot"></a>
+    </td>
+    <td>
+      <strong><a href="https://apihot.ai/r/qx1s3" target="_blank" rel="noopener noreferrer">APIHot</a>｜GPT 图片与视频生成 API</strong> 🎨 GPT Image 低至 $0.008/张，$1 约生成 125 张；Nano Banana 低至 $0.0076/张，$1 约生成 131 张。🎬 Seedance 2.6 Flash：720P：$0.077/秒，30 秒约 $2.3。🎬 Seedance 2.6：720P 无参考视频 $0.24/秒，30 秒约 $7.2。🎬 Seedance 2.5：720P 无参考视频 $0.20/秒，30 秒约 $6.1。🎬 HappyWan：720P 视频生成 $0.081/秒，30 秒约 $2.4。🎁 立即体验 → <a href="https://apihot.ai/r/qx1s3" target="_blank" rel="noopener noreferrer">https://apihot.ai/r/qx1s3</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="190" align="center">
       <a href="https://go.apimart.ai/gh-infinite-canvas" target="_blank" rel="noopener noreferrer"><img src="assets/apimart.png" width="163" alt="APIMart"></a>
     </td>
     <td>
@@ -118,6 +126,14 @@
       💡&nbsp;PackyCode 是一家稳定、高效的 API 中转服务商，提供 Claude Code、Codex、Gemini 等多种中转服务，让 AI 编程成为真正的生产力工具。
       ⚡&nbsp;稳定高效： 具备自动故障转移、智能路由和无限并发等多种功能，保障调用稳定可靠。
       🎁&nbsp;专属福利： 通过 <a href="https://www.packyapi.com/register?aff=34VV" target="_blank" rel="noopener noreferrer">专属链接</a> 注册，立即开始使用！
+    </td>
+  </tr>
+  <tr>
+    <td width="190" align="center">
+      <a href="https://a6api.ai/?auth=register&amp;aff=HDh2" target="_blank" rel="noopener noreferrer"><img src="assets/a6api.jpg" width="163" alt="A6 Token交易所"></a>
+    </td>
+    <td>
+      <strong><a href="https://a6api.ai/?auth=register&amp;aff=HDh2" target="_blank" rel="noopener noreferrer">A6 Token交易所</a>｜AI Token 交易平台 · Token界拼多多</strong> 🛒 万家竞价，一站比价，GPT 倍率低至 0.01，智能路由自动挑又快又省的渠道，一个 Key 用全网模型。🛡 保真渠道，假一赔十，严查掺水、假冒和 Token 虚标，价格低，品质不打折。🎁 每天免费 1000 万 Token，每天自动刷新，天天能用；每邀请 1 位好友注册，再送 1000 万，永不过期！👉 <a href="https://a6api.ai/?auth=register&amp;aff=HDh2" target="_blank" rel="noopener noreferrer">立即体验</a>
     </td>
   </tr>
   <tr>
